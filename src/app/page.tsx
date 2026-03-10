@@ -89,21 +89,13 @@ export default function Home() {
     setStatus("searching");
 
     try {
-      // Simular progresso
-      const progressInterval = setInterval(() => {
-        setStatus((prev) => {
-          if (prev === "searching") return "processing";
-          if (prev === "processing") return "generating";
-          return prev;
-        });
-      }, 15000); // Atualizar a cada 15 segundos
-
       const category =
         formData.productCategory === "outros"
           ? formData.customCategory
           : formData.productCategory;
 
-      const response = await fetch("/api/generate-leads", {
+      // 1. Iniciar a busca (retorna imediatamente)
+      const startResponse = await fetch("/api/generate-leads/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -116,37 +108,78 @@ export default function Home() {
         }),
       });
 
-      clearInterval(progressInterval);
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || "Erro desconhecido");
+      if (!startResponse.ok) {
+        const errorData = await startResponse.json();
+        throw new Error(errorData.error || "Erro ao iniciar busca");
       }
 
-      // Obter quantidade de leads gerados do header
-      const leadsCount = parseInt(
-        response.headers.get("X-Leads-Count") || "0",
-        10
-      );
-      setLeadsGenerated(leadsCount);
+      const startData = await startResponse.json();
+      const runId = startData.runId;
 
-      // Baixar arquivo
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
+      console.log("🚀 Busca iniciada, runId:", runId);
+      setStatus("processing");
 
-      // Extrair nome do arquivo do header
-      const contentDisposition = response.headers.get("Content-Disposition");
-      const filenameMatch = contentDisposition?.match(/filename="(.+)"/);
-      a.download = filenameMatch ? filenameMatch[1] : "leads.xlsx";
+      // 2. Polling para verificar status
+      const checkStatus = async (): Promise<void> => {
+        const params = new URLSearchParams({
+          runId,
+          productName: formData.productName,
+          productDescription: formData.productDescription,
+          targetClientProfile: formData.targetClientProfile,
+          productCategory: category,
+          leadsCount: formData.leadsCount.toString(),
+        });
 
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.URL.revokeObjectURL(url);
+        const statusResponse = await fetch(
+          `/api/generate-leads/status?${params.toString()}`
+        );
 
-      setStatus("done");
+        // Se for um arquivo Excel (status completed)
+        const contentType = statusResponse.headers.get("Content-Type");
+        if (contentType?.includes("spreadsheet")) {
+          setStatus("generating");
+
+          const leadsCount = parseInt(
+            statusResponse.headers.get("X-Leads-Count") || "0",
+            10
+          );
+          setLeadsGenerated(leadsCount);
+
+          // Baixar arquivo
+          const blob = await statusResponse.blob();
+          const url = window.URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+
+          const contentDisposition =
+            statusResponse.headers.get("Content-Disposition");
+          const filenameMatch = contentDisposition?.match(/filename="(.+)"/);
+          a.download = filenameMatch ? filenameMatch[1] : "leads.xlsx";
+
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.URL.revokeObjectURL(url);
+
+          setStatus("done");
+          return;
+        }
+
+        // Se for JSON (ainda processando ou erro)
+        const statusData = await statusResponse.json();
+
+        if (statusData.status === "processing") {
+          // Continuar polling a cada 5 segundos
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          return checkStatus();
+        }
+
+        if (statusData.status === "error") {
+          throw new Error(statusData.error || "Erro desconhecido");
+        }
+      };
+
+      await checkStatus();
     } catch (err) {
       setStatus("error");
       setError(err instanceof Error ? err.message : "Erro desconhecido");
@@ -289,14 +322,14 @@ export default function Home() {
                 {/* Leads Count */}
                 <div className="space-y-2">
                   <Label htmlFor="leadsCount">
-                    Quantidade de Leads (10-500) *
+                    Quantidade de Leads (10-100) *
                   </Label>
                   <Input
                     id="leadsCount"
                     name="leadsCount"
                     type="number"
                     min={10}
-                    max={500}
+                    max={100}
                     value={formData.leadsCount}
                     onChange={handleInputChange}
                     required

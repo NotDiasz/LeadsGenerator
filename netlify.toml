@@ -1,0 +1,12 @@
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[functions]
+  # Importante: timeout estendido requer Netlify Pro ou superior
+  # Máximo: 10s (Free), 26s (Pro), 900s (Enterprise com Background Functions)
+  external_node_modules = ["exceljs"]
+
+# Para Next.js no Netlify
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

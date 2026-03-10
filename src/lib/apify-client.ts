@@ -1,6 +1,15 @@
 const APIFY_API_TOKEN = process.env.APIFY_API_TOKEN;
 const BASE_URL = "https://api.apify.com/v2";
 
+function getApiToken(): string {
+  if (!APIFY_API_TOKEN) {
+    throw new Error(
+      "APIFY_API_TOKEN não configurado. Configure a variável de ambiente no Netlify Dashboard."
+    );
+  }
+  return APIFY_API_TOKEN;
+}
+
 interface ApifyRunResponse {
   data: {
     id: string;
@@ -41,17 +50,21 @@ export interface GoogleSearchResult {
 }
 
 async function apifyFetch(endpoint: string, options: RequestInit = {}) {
+  const token = getApiToken();
   const url = `${BASE_URL}${endpoint}`;
   const headers: HeadersInit = {
-    Authorization: `Bearer ${APIFY_API_TOKEN}`,
+    Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
     ...options.headers,
   };
 
+  console.log(`📡 Apify request: ${endpoint}`);
+  
   const response = await fetch(url, { ...options, headers });
   
   if (!response.ok) {
     const errorText = await response.text();
+    console.error(`❌ Apify error: ${response.status}`, errorText);
     throw new Error(`Apify API error: ${response.status} - ${errorText}`);
   }
 
@@ -133,12 +146,22 @@ export async function waitForRun(
 }
 
 export async function getDatasetItems<T>(datasetId: string): Promise<T[]> {
+  const token = getApiToken();
+  console.log(`📥 Getting dataset: ${datasetId}`);
+  
   const response = await fetch(
-    `${BASE_URL}/datasets/${datasetId}/items?format=json`
+    `${BASE_URL}/datasets/${datasetId}/items?format=json`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    }
   );
 
   if (!response.ok) {
-    throw new Error(`Failed to get dataset items: ${response.status}`);
+    const errorText = await response.text();
+    console.error(`❌ Dataset error: ${response.status}`, errorText);
+    throw new Error(`Failed to get dataset items: ${response.status} - ${errorText}`);
   }
 
   return response.json();
